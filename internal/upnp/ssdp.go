@@ -58,13 +58,15 @@ func (u *UpnpAds) CloseAll() {
 func SetLogger(logger *log.Logger)    { ssdp.Logger = logger }
 func SetInterface(nic *net.Interface) { ssdp.Interfaces = []net.Interface{*nic} }
 
-func advertiserFactory(location, ssdpServer string, defaultMaxAge int) func(st, usn string) (*ssdp.Advertiser, error) {
+func advertiserFactory(location any, ssdpServer string, defaultMaxAge int) func(st, usn string) (*ssdp.Advertiser, error) {
 	return func(st, usn string) (*ssdp.Advertiser, error) {
 		return ssdp.Advertise(st, usn, location, ssdpServer, defaultMaxAge)
 	}
 }
 
-func SetupAdvertise(location string, desc *RootDesc, maxAge int) (*UpnpAds, error) {
+// SetupAdvertise starts advertising desc. location is a string or a
+// ssdp.LocationProvider.
+func SetupAdvertise(location any, desc *RootDesc, maxAge int) (*UpnpAds, error) {
 	ssdpServer := fmt.Sprintf(defaultServer, runtime.GOOS, desc.SpecVersion.Major, desc.SpecVersion.Minor)
 	newAdvertiser := advertiserFactory(location, ssdpServer, maxAge)
 

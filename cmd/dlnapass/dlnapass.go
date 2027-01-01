@@ -4,6 +4,7 @@ import (
 	"flag"
 	"log"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ var (
 	showVersion = flag.Bool("version", false, "Print version and exit")
 	locationStr = flag.String("u", "", "URL of upnp device's root description xml")
 	nicStr      = flag.String("i", "", "Network interface for multicast")
+	proxyAddr   = flag.String("p", "", "Listen address (e.g. :8201) of a http proxy to the device, for clients that cannot reach it directly")
 	maxAge      = flag.Int("t", defaultMaxAgeSec, "Max age of upnp notify in seconds")
 	verbose     = flag.Bool("verbose", false, "Verbose logging (enable go-ssdp logger)")
 )
@@ -62,9 +64,30 @@ func main() {
 	)
 	logger.SetFlags(log.Ltime)
 	logger.SetPrefix("[+] ")
+
+	var advertised any = location.String()
+	proxyErr := make(chan error, 1)
+	if *proxyAddr != "" {
+		if location.Scheme != "http" {
+			logger.Fatalln("Error: Proxy only supports http root description URL.")
+		}
+		listener, err := net.Listen("tcp4", *proxyAddr)
+		if err != nil {
+			logger.Fatalf("Cannot start proxy: %s\n", err)
+		}
+		var accessLog *log.Logger
+		if *verbose {
+			accessLog = logger
+		}
+		go func() {
+			proxyErr <- http.Serve(listener, upnp.NewProxy(location, logger, accessLog))
+		}()
+		advertised = upnp.ProxyLocation(location, listener.Addr().(*net.TCPAddr))
+		logger.Printf("Proxying %s to %s\n", listener.Addr(), location.Host)
+	}
 	logger.Println("Starting SSDP advertisement...")
 
-	ads, err := upnp.SetupAdvertise(location.String(), desc, *maxAge)
+	ads, err := upnp.SetupAdvertise(advertised, desc, *maxAge)
 	if err != nil {
 		logger.Panicln(err)
 	}
@@ -77,6 +100,9 @@ loop:
 	for {
 		select {
 		case <-quit:
+			break loop
+		case err := <-proxyErr:
+			logger.Printf("Proxy stopped: %s\n", err)
 			break loop
 		case <-repeat:
 			if !upnp.IsAlive(location.String(), desc.Device.UDN) {
